@@ -3,6 +3,9 @@ name: Build Custom Patched OpenWrt for Linksys Mesh
 on:
   workflow_dispatch: # Allows manual trigger from the Actions tab
 
+env:
+  OPENWRT_VERSION: 25.12.7
+
 jobs:
   build:
     name: Build OpenWrt (${{ matrix.friendly_name }})
@@ -33,7 +36,7 @@ jobs:
 
       - name: Clone Specific OpenWrt Stable Release Tag
         run: |
-          git clone --depth 1 --branch v25.12.6 https://github.com/openwrt/openwrt.git openwrt-src
+          git clone --depth 1 --branch v${{ env.OPENWRT_VERSION }} https://github.com/openwrt/openwrt.git openwrt-src
 
       - name: Update and Install Feeds
         run: |
@@ -41,12 +44,45 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      - name: Download and Inject ath11k Buffer Patch
+      - name: Inject 5-Ring ath11k Buffer Patch
         run: |
           cd openwrt-src
           mkdir -p package/kernel/mac80211/patches/ath11k
-          wget -O package/kernel/mac80211/patches/ath11k/950-ath11k-shrink-rx-buffer-rings.patch \
-            https://raw.githubusercontent.com/enspect/ath11k-ipq807x-rx-buffer-oom-fix/refs/heads/master/950-ath11k-shrink-rx-buffer-rings.patch
+          cat << 'EOF' > package/kernel/mac80211/patches/ath11k/950-ath11k-shrink-rx-buffer-rings.patch
+          From: OpenWrt Community
+          Subject: [PATCH] ath11k: halve RX buffer ring sizes for low-memory boards
+
+          Halve the 5 RX/monitor ring depths while keeping DP_RXDMA_REFILL_RING_SIZE
+          at 2048 to avoid OOM crashes on 256MB/512MB qualcommax devices.
+          ---
+          --- a/drivers/net/wireless/ath/ath11k/dp.h
+          +++ b/drivers/net/wireless/ath/ath11k/dp.h
+          @@ -217,13 +217,13 @@
+           #define DP_REO_EXCEPTION_RING_SIZE	128
+           #define DP_REO_CMD_RING_SIZE		256
+           #define DP_REO_STATUS_RING_SIZE		2048
+          -#define DP_RXDMA_BUF_RING_SIZE		4096
+          +#define DP_RXDMA_BUF_RING_SIZE		2048
+           #define DP_RXDMA_REFILL_RING_SIZE	2048
+           #define DP_RXDMA_ERR_DST_RING_SIZE	1024
+          -#define DP_RXDMA_MON_STATUS_RING_SIZE	1024
+          -#define DP_RXDMA_MONITOR_BUF_RING_SIZE	4096
+          -#define DP_RXDMA_MONITOR_DST_RING_SIZE	2048
+          -#define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
+          +#define DP_RXDMA_MON_STATUS_RING_SIZE	512
+          +#define DP_RXDMA_MONITOR_BUF_RING_SIZE	2048
+          +#define DP_RXDMA_MONITOR_DST_RING_SIZE	1024
+          +#define DP_RXDMA_MONITOR_DESC_RING_SIZE	2048
+           
+           #define DP_RX_RELEASE_RING_NUM	3
+           
+          EOF
+
+      - name: Verify Patch Applies Cleanly
+        run: |
+          cd openwrt-src
+          make package/kernel/mac80211/clean
+          make package/kernel/mac80211/prepare V=s
 
       - name: Configure Custom App Manifest
         run: |
@@ -58,7 +94,7 @@ jobs:
           
           # 2. Add LuCI Web Interface components
           echo "CONFIG_PACKAGE_luci=y" >> .config
-          echo "CONFIG_PACKAGE_luci-app-opkg=y" >> .config
+          echo "CONFIG_PACKAGE_luci-app-package-manager=y" >> .config
           
           # 3. Strip default wireless packages to prevent conflicts
           echo "CONFIG_PACKAGE_wpad-basic-wolfssl=n" >> .config
@@ -78,14 +114,14 @@ jobs:
       - name: Compile Firmware
         run: |
           cd openwrt-src
-          make -j2 V=s
+          make -j$(nproc) V=s
 
       - name: Organize Artifacts
         run: |
           mkdir -p out/
           find openwrt-src/bin/targets/${{ matrix.target }}/${{ matrix.subtarget }}/ -type f -name "*sysupgrade.bin" -exec cp {} out/ \;
           cd out/
-          mv *sysupgrade.bin OpenWrt-25.12.5-custom-${{ matrix.friendly_name }}-sysupgrade.bin || true
+          mv *sysupgrade.bin OpenWrt-${{ env.OPENWRT_VERSION }}-custom-${{ matrix.friendly_name }}-sysupgrade.bin || true
 
       - name: Upload Finished Firmware
         uses: actions/upload-artifact@v4
