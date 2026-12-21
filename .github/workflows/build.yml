@@ -3,10 +3,12 @@ name: Build Custom Patched OpenWrt for Linksys Mesh
 on:
   workflow_dispatch: # Allows manual trigger from the Actions tab
 
+permissions:
+  contents: read
+  actions: write # Required for automatic cleanup of old ccache entries
+
 env:
   OPENWRT_VERSION: 25.12.7
-  CCACHE_DIR: ${{ github.workspace }}/.ccache
-  CCACHE_MAXSIZE: 4.5G
 
 jobs:
   build:
@@ -36,28 +38,31 @@ jobs:
             g++-multilib gettext git libncurses5-dev libssl-dev python3-setuptools \
             rsync swig unzip zlib1g-dev file wget time
 
-      - name: Restore ccache & Downloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.CCACHE_DIR }}
-            openwrt-src/dl
-          key: openwrt-${{ env.OPENWRT_VERSION }}-${{ matrix.subtarget }}-ccache-${{ github.run_id }}
-          restore-keys: |
-            openwrt-${{ env.OPENWRT_VERSION }}-${{ matrix.subtarget }}-ccache-
-            openwrt-
-
       - name: Clone Specific OpenWrt Stable Release Tag
         run: |
-          # Preserve cached dl/ folder if restored before cloning
-          if [ -d "openwrt-src/dl" ]; then
-            mv openwrt-src/dl /tmp/openwrt-dl
-            rm -rf openwrt-src
-          fi
           git clone --depth 1 --branch v${{ env.OPENWRT_VERSION }} https://github.com openwrt-src
-          if [ -d "/tmp/openwrt-dl" ]; then
-            mv /tmp/openwrt-dl openwrt-src/dl
-          fi
+
+      - name: Cache OpenWrt Downloads (dl)
+        uses: actions/cache@v4
+        with:
+          path: openwrt-src/dl
+          key: openwrt-dl-${{ env.OPENWRT_VERSION }}-${{ hashFiles('openwrt-src/feeds.conf.default') }}
+          restore-keys: |
+            openwrt-dl-${{ env.OPENWRT_VERSION }}-
+
+      - name: Cache OpenWrt ccache (${{ matrix.subtarget }})
+        uses: actions/cache@v4
+        with:
+          path: openwrt-src/.ccache
+          key: openwrt-ccache-${{ env.OPENWRT_VERSION }}-${{ matrix.subtarget }}-${{ github.run_id }}
+          restore-keys: |
+            openwrt-ccache-${{ env.OPENWRT_VERSION }}-${{ matrix.subtarget }}-
+
+      - name: Configure ccache Limits
+        run: |
+          mkdir -p openwrt-src/.ccache
+          CCACHE_DIR="$PWD/openwrt-src/.ccache" ccache -M 4G
+          CCACHE_DIR="$PWD/openwrt-src/.ccache" ccache -z
 
       - name: Update and Install Feeds
         run: |
@@ -69,35 +74,32 @@ jobs:
         run: |
           cd openwrt-src
           mkdir -p package/kernel/mac80211/patches/ath11k
-          cat << 'EOF' > package/kernel/mac80211/patches/ath11k/950-ath11k-shrink-rx-buffer-rings.patch
-          From: OpenWrt Community
-          Subject: [PATCH] ath11k: halve RX buffer ring sizes for low-memory boards
-
-          Halve the 5 RX/monitor ring depths while keeping DP_RXDMA_REFILL_RING_SIZE
-          at 2048 to avoid OOM crashes on 256MB/512MB qualcommax devices.
-          ---
-          --- a/drivers/net/wireless/ath/ath11k/dp.h
-          +++ b/drivers/net/wireless/ath/ath11k/dp.h
-          @@ -217,13 +217,13 @@
-           #define DP_REO_EXCEPTION_RING_SIZE	128
-           #define DP_REO_CMD_RING_SIZE		256
-           #define DP_REO_STATUS_RING_SIZE		2048
-          -#define DP_RXDMA_BUF_RING_SIZE		4096
-          +#define DP_RXDMA_BUF_RING_SIZE		2048
-           #define DP_RXDMA_REFILL_RING_SIZE	2048
-           #define DP_RXDMA_ERR_DST_RING_SIZE	1024
-          -#define DP_RXDMA_MON_STATUS_RING_SIZE	1024
-          -#define DP_RXDMA_MONITOR_BUF_RING_SIZE	4096
-          -#define DP_RXDMA_MONITOR_DST_RING_SIZE	2048
-          -#define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
-          +#define DP_RXDMA_MON_STATUS_RING_SIZE	512
-          +#define DP_RXDMA_MONITOR_BUF_RING_SIZE	2048
-          +#define DP_RXDMA_MONITOR_DST_RING_SIZE	1024
-          +#define DP_RXDMA_MONITOR_DESC_RING_SIZE	2048
-           
-           #define DP_RX_RELEASE_RING_NUM	3
-           
-          EOF
+          printf '%b\n' \
+            'From: OpenWrt Community' \
+            'Subject: [PATCH] ath11k: halve RX buffer ring sizes for low-memory boards' \
+            '' \
+            '---' \
+            '--- a/drivers/net/wireless/ath/ath11k/dp.h' \
+            '+++ b/drivers/net/wireless/ath/ath11k/dp.h' \
+            '@@ -217,13 +217,13 @@' \
+            ' #define DP_REO_EXCEPTION_RING_SIZE\t128' \
+            ' #define DP_REO_CMD_RING_SIZE\t\t256' \
+            ' #define DP_REO_STATUS_RING_SIZE\t\t2048' \
+            '-#define DP_RXDMA_BUF_RING_SIZE\t\t4096' \
+            '+#define DP_RXDMA_BUF_RING_SIZE\t\t2048' \
+            ' #define DP_RXDMA_REFILL_RING_SIZE\t2048' \
+            ' #define DP_RXDMA_ERR_DST_RING_SIZE\t1024' \
+            '-#define DP_RXDMA_MON_STATUS_RING_SIZE\t1024' \
+            '-#define DP_RXDMA_MONITOR_BUF_RING_SIZE\t4096' \
+            '-#define DP_RXDMA_MONITOR_DST_RING_SIZE\t2048' \
+            '-#define DP_RXDMA_MONITOR_DESC_RING_SIZE\t4096' \
+            '+#define DP_RXDMA_MON_STATUS_RING_SIZE\t512' \
+            '+#define DP_RXDMA_MONITOR_BUF_RING_SIZE\t2048' \
+            '+#define DP_RXDMA_MONITOR_DST_RING_SIZE\t1024' \
+            '+#define DP_RXDMA_MONITOR_DESC_RING_SIZE\t2048' \
+            ' ' \
+            ' #define DP_RX_RELEASE_RING_NUM\t3' \
+            > package/kernel/mac80211/patches/ath11k/950-ath11k-shrink-rx-buffer-rings.patch
 
       - name: Verify Patch Applies Cleanly
         run: |
@@ -108,39 +110,41 @@ jobs:
       - name: Configure Custom App Manifest
         run: |
           cd openwrt-src
-          # 1. Select the hardware target profiles
-          echo "CONFIG_TARGET_${{ matrix.target }}=y" > .config
+          # 1. Enable ccache in OpenWrt build system
+          echo "CONFIG_CCACHE=y" > .config
+
+          # 2. Select the hardware target profiles
+          echo "CONFIG_TARGET_${{ matrix.target }}=y" >> .config
           echo "CONFIG_TARGET_${{ matrix.target }}_${{ matrix.subtarget }}=y" >> .config
           echo "CONFIG_TARGET_${{ matrix.target }}_${{ matrix.subtarget }}_DEVICE_${{ matrix.profile }}=y" >> .config
-
-          # 2. Enable ccache in OpenWrt Buildroot
-          echo "CONFIG_CCACHE=y" >> .config
-
+          
           # 3. Add LuCI Web Interface components
           echo "CONFIG_PACKAGE_luci=y" >> .config
           echo "CONFIG_PACKAGE_luci-app-package-manager=y" >> .config
-
+          
           # 4. Strip default wireless packages to prevent conflicts
           echo "CONFIG_PACKAGE_wpad-basic-wolfssl=n" >> .config
           echo "CONFIG_PACKAGE_wpad-basic=n" >> .config
           echo "CONFIG_PACKAGE_wpad-openssl=n" >> .config
-
+          
           # 5. Inject Optimized OpenSSL-backed WPAD Mesh
           echo "CONFIG_PACKAGE_wpad-mesh-openssl=y" >> .config
-
+          
           # 6. Core Batman-adv routing layer tools
           echo "CONFIG_PACKAGE_kmod-batman-adv=y" >> .config
           echo "CONFIG_PACKAGE_batctl=y" >> .config
-
+          
           # Expand remaining standard settings
           make defconfig
 
       - name: Compile Firmware
         run: |
           cd openwrt-src
-          ccache -z
           make -j$(nproc) V=s
-          ccache -s
+
+      - name: Show ccache Statistics
+        run: |
+          CCACHE_DIR="$PWD/openwrt-src/.ccache" ccache -s
 
       - name: Organize Artifacts
         run: |
@@ -154,3 +158,17 @@ jobs:
         with:
           name: Custom-Stable-Firmware-${{ matrix.friendly_name }}
           path: out/*.bin
+
+      - name: Prune Superseded ccache Entries
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PREFIX="openwrt-ccache-${{ env.OPENWRT_VERSION }}-${{ matrix.subtarget }}-"
+          CURRENT="${PREFIX}${{ github.run_id }}"
+          gh cache list --key "$PREFIX" --json id,key --jq ".[] | select(.key != \"$CURRENT\") | .id" | while read -r CACHE_ID; do
+            if [ -n "$CACHE_ID" ]; then
+              echo "Deleting superseded cache ID: $CACHE_ID"
+              gh cache delete "$CACHE_ID" || true
+            fi
+          done
