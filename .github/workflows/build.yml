@@ -40,7 +40,7 @@ jobs:
 
       - name: Clone Specific OpenWrt Stable Release Tag
         run: |
-          git clone --depth 1 --branch v${{ env.OPENWRT_VERSION }} https://github.com openwrt-src
+          git clone --depth 1 --branch v${{ env.OPENWRT_VERSION }} https://github.com/openwrt/openwrt openwrt-src
 
       - name: Cache OpenWrt Downloads (dl)
         uses: actions/cache@v4
