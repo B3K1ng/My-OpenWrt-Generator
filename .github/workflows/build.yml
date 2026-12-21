@@ -101,12 +101,6 @@ jobs:
             ' #define DP_RX_RELEASE_RING_NUM\t3' \
             > package/kernel/mac80211/patches/ath11k/950-ath11k-shrink-rx-buffer-rings.patch
 
-      - name: Verify Patch Applies Cleanly
-        run: |
-          cd openwrt-src
-          make package/kernel/mac80211/clean
-          make package/kernel/mac80211/prepare V=s
-
       - name: Configure Custom App Manifest
         run: |
           cd openwrt-src
@@ -136,6 +130,13 @@ jobs:
           
           # Expand remaining standard settings
           make defconfig
+
+
+      - name: Verify Patch Applies Cleanly
+        run: |
+          cd openwrt-src
+          make package/kernel/mac80211/clean
+          make package/kernel/mac80211/prepare V=s
 
       - name: Compile Firmware
         run: |
